@@ -1,4 +1,4 @@
-# entregas-devops
+# devops-delivery-pipeline
 
 Projeto da disciplina **Integração DevOps** (Engenharia de Software, CEUB, Prof. Danilo Silva).
 
