@@ -1,6 +1,6 @@
 # entregas-devops
 
-Projeto da disciplina **Integração DevOps** (Ciência da Computação 2026_2, CEUB, Prof. Danilo Silva).
+Projeto da disciplina **Integração DevOps** (Engenharia de Software, CEUB, Prof. Danilo Silva).
 
 Uma aplicação Node.js simples (calculadora) usada como base para praticar um fluxo DevOps completo: versionamento no Git, testes automatizados, integração contínua (CI), conteinerização com Docker, orquestração com Docker Compose e entrega contínua (CD) com publicação de imagens versionadas e rollback.
 
