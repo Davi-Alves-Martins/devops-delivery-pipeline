@@ -265,4 +265,4 @@ done
 
 ### Evidências
 
-Versão final que passou em todo o pipeline: [PREENCHER: ex. v1.1.0]. Os prints da execução do DevSecOps, do CD e do dashboard estão em [PREENCHER: pasta `docs/` ou link].
+Versão final que passou em todo o pipeline: [v1.1.0].
