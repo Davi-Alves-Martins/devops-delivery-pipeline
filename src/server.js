@@ -1,14 +1,25 @@
 const http = require("http");
 const net = require("net");
 const calculadora = require("./calculadora");
+const metricas = require("./metrics");
 
 const PORT = process.env.PORT || 3000;
 const DB_HOST = process.env.DB_HOST || "localhost";
 const DB_PORT = Number(process.env.DB_PORT || 5432);
 
+const ROTAS = new Set([
+  "/", "/health", "/metrics", "/api/operacoes", "/api/calcular", "/api/falha", "/api/lento",
+]);
+
 const operacoes = Object.keys(calculadora).filter(
   (k) => typeof calculadora[k] === "function"
 );
+
+function log(nivel, mensagem, extra) {
+  console.log(
+    JSON.stringify(Object.assign({ ts: new Date().toISOString(), nivel, mensagem }, extra))
+  );
+}
 
 function checarBanco() {
   return new Promise((resolve) => {
@@ -67,10 +78,38 @@ function json(res, status, corpo) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const inicio = process.hrtime.bigint();
   const u = new URL(req.url, "http://localhost");
+  const rota = ROTAS.has(u.pathname) ? u.pathname : "outros";
+
+  res.on("finish", () => {
+    if (rota === "/metrics") return;
+    const segundos = Number(process.hrtime.bigint() - inicio) / 1e9;
+    metricas.registrar(req.method, rota, res.statusCode, segundos);
+    log(res.statusCode >= 500 ? "error" : "info", "requisicao", {
+      metodo: req.method,
+      rota,
+      status: res.statusCode,
+      duracao_ms: Math.round(segundos * 100000) / 100,
+    });
+  });
+
+  if (u.pathname === "/metrics") {
+    res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+    return res.end(metricas.gerar());
+  }
 
   if (u.pathname === "/health") {
     return json(res, 200, { status: "ok", banco: await checarBanco() });
+  }
+
+  if (u.pathname === "/api/falha") {
+    return json(res, 500, { erro: "falha simulada para teste do dashboard" });
+  }
+
+  if (u.pathname === "/api/lento") {
+    const atraso = 300 + Math.floor(Math.random() * 900);
+    return setTimeout(() => json(res, 200, { atraso_ms: atraso }), atraso);
   }
 
   if (u.pathname === "/api/operacoes") {
@@ -95,4 +134,4 @@ const server = http.createServer(async (req, res) => {
   res.end(PAGINA);
 });
 
-server.listen(PORT, () => console.log("Servidor rodando na porta " + PORT));
+server.listen(PORT, () => log("info", "Servidor rodando na porta " + PORT, {}));
