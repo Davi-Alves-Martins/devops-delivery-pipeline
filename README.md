@@ -24,18 +24,24 @@ Uma aplicação Node.js simples (calculadora) usada como base para praticar um f
 ```
 .
 ├── .github/workflows/
-│   ├── ci.yml            # Pipeline de CI (A1)
-│   ├── cd.yml            # Pipeline de CD (A2)
-│   └── rollback.yml      # Rollback manual para uma versão anterior (A2)
+│   ├── ci.yml           
+│   ├── cd.yml           
+│   └── rollback.yml
+|   ├── devsecops.yml     
 ├── docs/
-│   └── rollback.md       # Simulação documentada de rollback (A2)
+│   └── rollback.md
+├── observabilidade/ 
+│   ├── prometheus.yml
+│   ├── promtail.yml
+│   └── grafana/      
 ├── src/
-│   ├── calculadora.js    # Lógica da aplicação (soma e subtrai)
-│   └── server.js         # Servidor web com interface e API (A2)
+│   ├── calculadora.js    
+│   └── server.js
+|   ├── metrics.js         
 ├── tests/
 │   └── calculadora.test.js
 ├── .dockerignore
-├── .env.example          # Modelo das variáveis de ambiente
+├── .env.example          
 ├── .gitignore
 ├── Dockerfile
 ├── docker-compose.yml
@@ -91,7 +97,7 @@ flowchart LR
 ```
 
 1. **test:** instala as dependências e roda os testes. Se falhar, nada é publicado.
-2. **publish:** constrói a imagem e publica no GitHub Container Registry (`ghcr.io/davi-alves-martins/entregas-devops`), com as tags semânticas `X.Y.Z` e `X.Y`.
+2. **publish:** constrói a imagem e publica no GitHub Container Registry (`ghcr.io/davi-alves-martins/devops-delivery-pipeline`), com as tags semânticas `X.Y.Z` e `X.Y`.
 3. **deploy-homologacao:** ambiente de homologação simulado. Gera o `.env` a partir dos secrets, sobe o `docker compose` e valida a aplicação com `curl` (com novas tentativas enquanto o app inicia). Se algo falhar, uma etapa de diagnóstico mostra o estado dos containers e o log do app.
 
 ### Gestão de segredos
@@ -164,6 +170,8 @@ Durante a A2, as primeiras versões (`v1.0.0` a `v1.0.3`) tiveram o deploy repro
 | 2 | `curl: Couldn't connect to server` | A aplicação original era apenas um módulo de funções, sem servidor web e sem script `start` | Criação do `src/server.js` e do script `start` no `package.json` |
 | 3 | Edições do `cd.yml` sem efeito | Tags criadas em commits anteriores às correções (o workflow usado é o do commit da tag) | Criação de novas tags já apontando para o commit corrigido |
 | 4 | `curl: Connection reset by peer` | O `curl` tentou antes de o Node terminar de iniciar, e `--retry-connrefused` não cobre esse erro | Uso de `--retry-all-errors` com várias tentativas |
+| 5 | Build da imagem falhou com `"/app/node_modules": not found` | Na imagem Node 24, o `npm ci --omit=dev` não cria `node_modules` quando o projeto não tem dependências de produção | `mkdir -p node_modules` no estágio de dependências |
+| 6 | Trivy reprovou a imagem (CVEs do `node-tar`) | O npm embutido na imagem base carregava uma biblioteca vulnerável | Remoção do npm da imagem final, `apk upgrade` e início do app direto com `node` (o pipeline barrou a imagem antes da publicação) |
 
 ### Riscos e limitações conhecidos
 
@@ -171,8 +179,90 @@ Durante a A2, as primeiras versões (`v1.0.0` a `v1.0.3`) tiveram o deploy repro
 - **Deploy simulado:** a homologação roda dentro do runner do GitHub, e não em um servidor persistente.
 - **Segredos:** a segurança depende de manter os secrets restritos e de nunca versionar o `.env`.
 
-## Próximas etapas (A3)
+## Fase 3 (A3): DevSecOps e Observabilidade
 
-- Etapas de segurança estática (SAST) e varredura de vulnerabilidades em dependências e imagens no pipeline
-- Observabilidade: logs, métricas e dashboard no Grafana
-- Documentação técnica final e demonstração ao vivo
+### Arquitetura da solução
+
+```mermaid
+flowchart LR
+    U[Usuário] --> APP[app Node.js :3000]
+    APP --> DB[(PostgreSQL)]
+    PROM[Prometheus :9090] -- coleta /metrics --> APP
+    PT[Promtail] -- logs dos containers --> LOKI[Loki :3100]
+    PROM --> G[Grafana :3001]
+    LOKI --> G
+```
+
+A aplicação expõe métricas em `GET /metrics` (formato Prometheus) e escreve logs estruturados em JSON na saída padrão. O Prometheus coleta as métricas a cada 5 segundos, o Promtail envia os logs dos containers ao Loki, e o Grafana exibe tudo em um dashboard provisionado automaticamente.
+
+### Pipeline DevSecOps
+
+```mermaid
+flowchart LR
+    C[Commit / Tag vX.Y.Z] --> T[Testes Jest]
+    C --> S1[SAST: CodeQL]
+    C --> S2[Dependências: npm audit + Trivy]
+    C --> S3[Imagem: Trivy]
+    T --> P[Build e publicação no GHCR]
+    S1 --> P
+    S2 --> P
+    S3 --> P
+    P --> D[Deploy de homologação]
+    D --> G[Dashboard no Grafana]
+```
+
+| Etapa | Ferramenta | O que verifica |
+|---|---|---|
+| SAST | CodeQL | Vulnerabilidades no código-fonte |
+| Dependências | `npm audit` e Trivy | Bibliotecas vulneráveis, segredos expostos e configurações inseguras do Dockerfile |
+| Imagem | Trivy | Vulnerabilidades HIGH e CRITICAL no sistema base e nas bibliotecas da imagem |
+
+O workflow `devsecops.yml` roda a cada push e pull request na `main` e é reutilizado pelo `cd.yml`. Se qualquer etapa de segurança falhar, a imagem **não é publicada**.
+
+### Dashboard (Grafana)
+
+| Indicador | Métrica |
+|---|---|
+| Latência (p95) | `http_request_duration_seconds` |
+| Taxa de erros | `http_requests_total` com `status=~"5.."` |
+| Tráfego | `http_requests_total` |
+| Consumo de recursos | `process_cpu_seconds_total` e `process_resident_memory_bytes` |
+| Logs | Loki (`{service="app"}`) |
+
+Rotas para gerar dados de teste: `/api/lento` (latência alta) e `/api/falha` (erro 500).
+
+### Execução local
+
+```bash
+cp .env.example .env
+docker compose up --build -d
+```
+
+| Serviço | Endereço |
+|---|---|
+| Aplicação | http://localhost:3000 |
+| Grafana | http://localhost:3001 (usuário `admin`, senha `admin`) |
+| Prometheus | http://localhost:9090 |
+
+Para gerar tráfego e ver o dashboard reagir:
+
+```bash
+for i in $(seq 1 60); do
+  curl -s "http://localhost:3000/api/calcular?op=soma&a=2&b=3" > /dev/null
+  curl -s http://localhost:3000/api/lento > /dev/null
+  curl -s http://localhost:3000/api/falha > /dev/null
+  sleep 0.5
+done
+```
+
+### Riscos adicionais e lições aprendidas
+
+- **Cadeia de suprimentos:** em março de 2026 o Trivy e o `trivy-action` foram comprometidos (tags adulteradas). O pipeline usa as versões indicadas como seguras no aviso oficial (`trivy-action` v0.35.0 e Trivy v0.69.3). Como melhoria, fixar as actions por hash de commit.
+- **Imagem base:** o Node 20 chegou ao fim de vida, e a imagem foi atualizada para o Node 24. O npm foi removido da imagem final, pois só o Node é necessário para executar o app.
+- **Credenciais do Grafana:** o padrão `admin/admin` serve apenas para o laboratório. Em produção, defina `GRAFANA_PASSWORD` como secret.
+- **Observabilidade:** o dashboard cobre latência, erros, tráfego e recursos, mas não há alertas configurados.
+- **Banco de dados:** a aplicação apenas verifica se o PostgreSQL está acessível. Ainda não grava nem lê dados dele.
+
+### Evidências
+
+Versão final que passou em todo o pipeline: [PREENCHER: ex. v1.1.0]. Os prints da execução do DevSecOps, do CD e do dashboard estão em [PREENCHER: pasta `docs/` ou link].
