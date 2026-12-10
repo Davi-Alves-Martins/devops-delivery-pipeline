@@ -7,6 +7,8 @@ on:
 permissions:
   contents: read
   packages: write
+  security-events: write
+  actions: read
 
 jobs:
   test:
@@ -19,8 +21,11 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  seguranca:
+    uses: ./.github/workflows/devsecops.yml
+
   publish:
-    needs: test
+    needs: [test, seguranca]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -66,14 +71,20 @@ jobs:
             echo "DB_NAME=$DB_NAME"
           } > .env
 
-      - name: Subir aplicação
+      - name: Subir aplicação e stack de observabilidade
         run: docker compose up -d --build
 
       - name: Verificar aplicação
         run: curl --fail --retry 15 --retry-all-errors --retry-delay 2 http://localhost:3000/
 
+      - name: Verificar métricas, Prometheus e Grafana
+        run: |
+          curl --fail http://localhost:3000/metrics | head -n 5
+          curl --fail --retry 20 --retry-all-errors --retry-delay 3 http://localhost:9090/-/ready
+          curl --fail --retry 20 --retry-all-errors --retry-delay 3 http://localhost:3001/api/health
+
       - name: Diagnóstico
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs app
+          docker compose logs --tail=50
